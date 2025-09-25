@@ -32,7 +32,8 @@ export const useAuthStore = create<AuthStoreState>()(
       },
 
       setUser: (name: string) => {
-        const user = { id: generateId(), name };
+        const existingUser = get().currentUser;
+        const user = { id: existingUser?.id ?? generateId(), name };
         set({ currentUser: user });
         localStorage.setUser(user);
       }

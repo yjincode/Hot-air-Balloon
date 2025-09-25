@@ -1,25 +1,19 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+import type { NoteRecord } from '../../types/socketEvents';
 
-interface Note {
-  id: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  color: string;
-  text: string;
-  zIndex: number;
-  selectedBy?: string;
-  selectedByName?: string;
-  selectedByColor?: string;
-  lastModified?: number;
-}
+const normalizeBaseUrl = (url: string | undefined): string => {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (!trimmed || trimmed === '/') return '';
+  return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
+};
+
+const API_BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_URL) || (import.meta.env.DEV ? 'http://localhost:3001' : '');
 
 export class StickyNoteAPI {
-  private static baseURL = `${API_BASE_URL}/api/sticky-notes`;
+  private static baseURL = API_BASE_URL ? `${API_BASE_URL}/api/sticky-notes` : '/api/sticky-notes';
 
   // 모든 포스트잇 조회
-  static async getAll(): Promise<Note[]> {
+  static async getAll(): Promise<NoteRecord[]> {
     try {
       const response = await fetch(this.baseURL);
       if (!response.ok) {
@@ -33,7 +27,7 @@ export class StickyNoteAPI {
   }
 
   // 포스트잇 생성
-  static async create(noteData: Omit<Note, 'id' | 'lastModified'>): Promise<Note> {
+  static async create(noteData: Omit<NoteRecord, 'id' | 'lastModified'>): Promise<NoteRecord> {
     try {
       const response = await fetch(this.baseURL, {
         method: 'POST',
@@ -55,7 +49,7 @@ export class StickyNoteAPI {
   }
 
   // 포스트잇 업데이트
-  static async update(id: string, updates: Partial<Note>): Promise<Note> {
+  static async update(id: string, updates: Partial<NoteRecord>): Promise<NoteRecord> {
     try {
       const response = await fetch(`${this.baseURL}/${id}`, {
         method: 'PUT',
@@ -93,7 +87,7 @@ export class StickyNoteAPI {
   }
 
   // 일괄 업데이트 (z-index 정렬 등)
-  static async bulkUpdate(updates: Array<{ id: string; changes: Partial<Note> }>): Promise<Note[]> {
+  static async bulkUpdate(updates: Array<{ id: string; changes: Partial<NoteRecord> }>): Promise<NoteRecord[]> {
     try {
       const response = await fetch(`${this.baseURL}/bulk`, {
         method: 'PATCH',

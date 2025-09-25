@@ -1,16 +1,30 @@
-import { io, Socket } from 'socket.io-client';
+import socketClient from 'socket.io-client';
+import type {
+  DisconnectPayload,
+  OutgoingSocketEvent,
+  OutgoingSocketEventPayloads,
+  SocketEvent,
+  SocketEventCallback,
+  SocketEventPayloads,
+} from '../../types/socketEvents';
+
+type AnySocketCallback = (payload: SocketEventPayloads[SocketEvent]) => void;
 
 export class SocketService {
-  private socket: Socket | null = null;
+  private socket: ReturnType<typeof socketClient> | null = null;
   private isConnected = false;
   private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
-  private reconnectDelay = 1000;
+  private readonly maxReconnectAttempts = 5;
+  private readonly reconnectDelay = 1000;
+  private currentUser: { id: string; name: string; color: string } | null = null;
+  private readonly serverUrl: string;
 
   // 이벤트 콜백들
-  private callbacks = new Map<string, Function[]>();
+  private callbacks: Map<SocketEvent, Set<AnySocketCallback>> = new Map();
 
-  constructor(private serverUrl: string = 'http://localhost:3001') {}
+  constructor(serverUrl: string = 'http://localhost:3001') {
+    this.serverUrl = serverUrl;
+  }
 
   // 재연결 시도 메소드
   private attemptReconnect(): void {
@@ -29,9 +43,10 @@ export class SocketService {
 
   // 웹소켓 연결
   connect(userId: string, userName: string, userColor: string): Promise<void> {
+    this.currentUser = { id: userId, name: userName, color: userColor };
     return new Promise((resolve, reject) => {
       try {
-        this.socket = io(this.serverUrl, {
+        this.socket = socketClient(this.serverUrl, {
           autoConnect: true,
           reconnection: true,
           reconnectionAttempts: this.maxReconnectAttempts,
@@ -42,12 +57,18 @@ export class SocketService {
           console.log('웹소켓 연결 성공');
           this.isConnected = true;
           this.reconnectAttempts = 0;
+          if (this.currentUser) {
+            this.joinRoom(this.currentUser.id, this.currentUser.name, this.currentUser.color);
+            this.emitToCallbacks('connect', { ...this.currentUser });
+          }
           resolve();
         });
 
-        this.socket.on('disconnect', (reason) => {
+        this.socket.on('disconnect', (reason: string) => {
           console.log('웹소켓 연결 해제:', reason);
           this.isConnected = false;
+          const payload: DisconnectPayload = { reason };
+          this.emitToCallbacks('disconnect', payload);
           
           // 자동 재연결 시도 (서버에 의한 연결 해제가 아닌 경우)
           if (reason === 'io server disconnect') {
@@ -57,7 +78,7 @@ export class SocketService {
           }
         });
 
-        this.socket.on('connect_error', (error) => {
+        this.socket.on('connect_error', (error: Error) => {
           console.error('웹소켓 연결 오류:', error);
           this.isConnected = false;
           
@@ -84,6 +105,7 @@ export class SocketService {
       return;
     }
 
+    this.currentUser = { id: userId, name: userName, color: userColor };
     this.socket.emit('join_room', {
       userId,
       userName,
@@ -127,29 +149,28 @@ export class SocketService {
   }
 
   // 일반적인 이벤트 전송 메서드
-  emit(event: string, data: any): void {
+  emit<K extends OutgoingSocketEvent>(event: K, data: OutgoingSocketEventPayloads[K]): void {
     if (!this.socket || !this.isConnected) return;
     
     this.socket.emit(event, data);
   }
 
   // 이벤트 리스너 등록
-  on(event: string, callback: Function): void {
-    if (!this.callbacks.has(event)) {
-      this.callbacks.set(event, []);
-    }
-    this.callbacks.get(event)!.push(callback);
+  on<K extends SocketEvent>(event: K, callback: SocketEventCallback<K>): void {
+    const handlers = this.callbacks.get(event) ?? new Set<AnySocketCallback>();
+    handlers.add(callback as AnySocketCallback);
+    this.callbacks.set(event, handlers);
   }
 
   // 이벤트 리스너 제거
-  off(event: string, callback?: Function): void {
-    if (!this.callbacks.has(event)) return;
-    
+  off<K extends SocketEvent>(event: K, callback?: SocketEventCallback<K>): void {
+    const handlers = this.callbacks.get(event);
+    if (!handlers) return;
+
     if (callback) {
-      const callbacks = this.callbacks.get(event)!;
-      const index = callbacks.indexOf(callback);
-      if (index > -1) {
-        callbacks.splice(index, 1);
+      handlers.delete(callback as AnySocketCallback);
+      if (handlers.size === 0) {
+        this.callbacks.delete(event);
       }
     } else {
       this.callbacks.delete(event);
@@ -163,6 +184,7 @@ export class SocketService {
       this.socket = null;
       this.isConnected = false;
     }
+    this.currentUser = null;
     this.callbacks.clear();
   }
 
@@ -176,69 +198,69 @@ export class SocketService {
     if (!this.socket) return;
 
     // 사용자 참가/퇴장
-    this.socket.on('user_joined', (data) => {
+    this.socket.on('user_joined', (data: SocketEventPayloads['user_joined']) => {
       this.emitToCallbacks('user_joined', data);
     });
 
-    this.socket.on('user_left', (data) => {
+    this.socket.on('user_left', (data: SocketEventPayloads['user_left']) => {
       this.emitToCallbacks('user_left', data);
     });
 
     // 포스트잇 선택 관련
-    this.socket.on('note_selected', (data: any) => {
+    this.socket.on('note_selected', (data: SocketEventPayloads['note_selected']) => {
       this.emitToCallbacks('note_selected', data);
     });
 
-    this.socket.on('note_deselected', (data: any) => {
+    this.socket.on('note_deselected', (data: SocketEventPayloads['note_deselected']) => {
       this.emitToCallbacks('note_deselected', data);
     });
 
     // 실시간 드래그/리사이즈
-    this.socket.on('note_dragging', (data: any) => {
+    this.socket.on('note_dragging', (data: SocketEventPayloads['note_dragging']) => {
       this.emitToCallbacks('note_dragging', data);
     });
 
-    this.socket.on('note_resizing', (data: any) => {
+    this.socket.on('note_resizing', (data: SocketEventPayloads['note_resizing']) => {
       this.emitToCallbacks('note_resizing', data);
     });
 
     // 마우스 커서
-    this.socket.on('user_cursor', (data) => {
+    this.socket.on('user_cursor', (data: SocketEventPayloads['user_cursor']) => {
       this.emitToCallbacks('user_cursor', data);
     });
 
     // 포스트잇 CRUD
-    this.socket.on('note_created', (data) => {
+    this.socket.on('note_created', (data: SocketEventPayloads['note_created']) => {
       this.emitToCallbacks('note_created', data);
     });
 
-    this.socket.on('note_updated', (data) => {
+    this.socket.on('note_updated', (data: SocketEventPayloads['note_updated']) => {
       this.emitToCallbacks('note_updated', data);
     });
 
-    this.socket.on('note_deleted', (data) => {
+    this.socket.on('note_deleted', (data: SocketEventPayloads['note_deleted']) => {
       this.emitToCallbacks('note_deleted', data);
     });
 
     // 워크스페이스 사용자 목록
-    this.socket.on('workspace_users', (users) => {
+    this.socket.on('workspace_users', (users: SocketEventPayloads['workspace_users']) => {
       this.emitToCallbacks('workspace_users', users);
     });
 
     // 오류 처리
-    this.socket.on('error', (error) => {
+    this.socket.on('error', (error: SocketEventPayloads['error']) => {
       console.error('웹소켓 오류:', error);
       this.emitToCallbacks('error', error);
     });
   }
 
   // 콜백 함수들에게 이벤트 전달
-  private emitToCallbacks(event: string, data: any): void {
+  private emitToCallbacks<K extends SocketEvent>(event: K, data: SocketEventPayloads[K]): void {
     const callbacks = this.callbacks.get(event);
     if (callbacks) {
-      callbacks.forEach(callback => {
+      callbacks.forEach(handler => {
         try {
-          callback(data);
+          (handler as SocketEventCallback<K>)(data);
         } catch (error) {
           console.error(`이벤트 ${event} 콜백 실행 오류:`, error);
         }
@@ -248,4 +270,14 @@ export class SocketService {
 }
 
 // 싱글톤 인스턴스
-export const socketService = new SocketService();
+const resolveDefaultSocketUrl = (): string => {
+  if (import.meta.env.VITE_SOCKET_URL) {
+    return import.meta.env.VITE_SOCKET_URL;
+  }
+  if (typeof window !== 'undefined' && window.location.origin) {
+    return window.location.origin;
+  }
+  return import.meta.env.DEV ? 'http://localhost:3001' : 'http://backend:3001';
+};
+
+export const socketService = new SocketService(resolveDefaultSocketUrl());

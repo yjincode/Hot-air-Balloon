@@ -9,6 +9,11 @@ require('dotenv').config();
 
 const app = express();
 const server = http.createServer(app);
+
+// Allow long running API requests/websocket upgrades before timeout.
+server.setTimeout(5 * 60 * 1000); // 5 minutes
+server.keepAliveTimeout = 65 * 1000; // keep-alive window slightly above default
+server.headersTimeout = 70 * 1000;
 const io = socketIo(server, {
   cors: {
     origin: process.env.FRONTEND_URL || ["http://localhost:5173", "http://localhost:3000", "http://localhost:80"],

@@ -16,9 +16,9 @@ interface StickyNoteProps {
   color: string;
   text: string;
   zIndex: number;
-  selectedBy?: string;
-  selectedByName?: string;
-  selectedByColor?: string;
+  selectedBy?: string | null;
+  selectedByName?: string | null;
+  selectedByColor?: string | null;
   currentUserId?: string; // 추가: 현재 사용자 ID
   onMove: (id: string, x: number, y: number) => void;
   onMoveComplete?: (id: string, x: number, y: number) => void;
@@ -67,9 +67,9 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
   const [editingText, setEditingText] = useState('');
   
   // 다른 사용자가 선택했는지 확인
-  const isSelectedByOther = selectedBy && selectedBy !== currentUserId;
+  const isSelectedByOther = Boolean(selectedBy && selectedBy !== currentUserId);
   // 현재 사용자가 선택했는지 확인  
-  const isSelectedByMe = selectedBy === currentUserId;
+  const isSelectedByMe = selectedBy != null && selectedBy === currentUserId;
   
   const noteRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -178,8 +178,6 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
         const newX = Math.max(0, e.clientX - dragOffset.x);
         const newY = Math.max(0, e.clientY - dragOffset.y);
         onMove(id, newX, newY);
-        // 실시간 드래그 위치 전송
-        socketService.sendNoteDrag(id, newX, newY);
       } else if (isResizing) {
         const deltaX = e.clientX - resizeStart.x;
         const deltaY = e.clientY - resizeStart.y;
@@ -189,8 +187,6 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
         const newWidth = Math.max(150, resizeStart.width + delta);
         const newHeight = Math.max(150, resizeStart.height + delta);
         onResize(id, newWidth, newHeight);
-        // 실시간 리사이즈 전송
-        socketService.sendNoteResize(id, newWidth, newHeight);
       }
     };
 
@@ -244,7 +240,23 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
         document.removeEventListener('click', handleClickOutside);
       };
     }
-  }, [isDragging, isResizing, showContextMenu, dragOffset, resizeStart, id, onMove, onResize]);
+  }, [
+    dragOffset,
+    id,
+    isDragging,
+    isResizing,
+    isSelectedByMe,
+    onMove,
+    onMoveComplete,
+    onResize,
+    onResizeComplete,
+    resizeStart,
+    showContextMenu,
+    width,
+    height,
+    x,
+    y
+  ]);
 
   const backgroundImage = STICKY_IMAGES[color as keyof typeof STICKY_IMAGES];
 
@@ -401,8 +413,8 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
             position: 'absolute',
             bottom: `${height * 0.18}px`,
             right: `${width * 0.15}px`,
-            width: '20px',
-            height: '20px',
+            width: '28px',
+            height: '28px',
             cursor: 'se-resize',
             background: 'transparent'
           }}
@@ -415,9 +427,9 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
             right: '2px',
             width: '0',
             height: '0',
-            borderLeft: '8px solid transparent',
-            borderBottom: '8px solid #9CA3AF',
-            opacity: 0.8
+            borderLeft: '12px solid transparent',
+            borderBottom: '12px solid #EF4444',
+            opacity: 0.95
           }} />
         </div>
       )}
