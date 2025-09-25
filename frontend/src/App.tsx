@@ -15,6 +15,7 @@ import type {
   NoteUpdatedPayload,
   NoteZIndexBatchChangedPayload,
   NoteZIndexChangedPayload,
+  WorkspaceUserSummary,
 } from './types/socketEvents';
 
 const STICKY_COLORS = [
@@ -34,6 +35,8 @@ function App() {
   const [maxZIndex, setMaxZIndex] = useState(100);
   const [isConnected, setIsConnected] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showConnectionsPanel, setShowConnectionsPanel] = useState(false);
+  const [connectedUsers, setConnectedUsers] = useState<WorkspaceUserSummary[]>([]);
   const currentUser = useAuthStore((state) => state.currentUser);
   const currentUserId = currentUser?.id;
   const currentUserName = currentUser?.name;
@@ -49,11 +52,47 @@ function App() {
       console.log('WebSocket 연결 성공', payload);
       setIsConnected(true);
       console.log('WebSocket 연결 완료:', { userId: currentUserId, userName: currentUserName });
+      if (currentUserId && currentUserName) {
+        setConnectedUsers(prev => {
+          if (prev.some(user => user.id === currentUserId)) {
+            return prev;
+          }
+          return [...prev, { id: currentUserId, name: currentUserName, color: DEFAULT_USER_COLOR }];
+        });
+      }
     };
 
     const handleDisconnect = (payload: DisconnectPayload) => {
       console.log('WebSocket 연결 끊어짐', payload.reason);
       setIsConnected(false);
+      setShowConnectionsPanel(false);
+      setConnectedUsers([]);
+    };
+
+    const handleWorkspaceUsers = (users: WorkspaceUserSummary[]) => {
+      setConnectedUsers(() => {
+        const list = [...users];
+        if (currentUserId && currentUserName && !list.some(user => user.id === currentUserId)) {
+          list.push({ id: currentUserId, name: currentUserName, color: DEFAULT_USER_COLOR });
+        }
+        return list;
+      });
+    };
+
+    const handleUserJoined = (user: WorkspaceUserSummary) => {
+      setConnectedUsers(prev => {
+        const existingIndex = prev.findIndex(item => item.id === user.id);
+        if (existingIndex >= 0) {
+          const next = [...prev];
+          next[existingIndex] = { ...next[existingIndex], ...user };
+          return next;
+        }
+        return [...prev, user];
+      });
+    };
+
+    const handleUserLeft = (user: WorkspaceUserSummary) => {
+      setConnectedUsers(prev => prev.filter(item => item.id !== user.id));
     };
 
     const handleNoteSelected = (data: NoteSelectedPayload) => {
@@ -130,6 +169,9 @@ function App() {
 
     socketService.on('connect', handleConnect);
     socketService.on('disconnect', handleDisconnect);
+    socketService.on('workspace_users', handleWorkspaceUsers);
+    socketService.on('user_joined', handleUserJoined);
+    socketService.on('user_left', handleUserLeft);
     socketService.on('note_selected', handleNoteSelected);
     socketService.on('note_deselected', handleNoteDeselected);
     socketService.on('note_created', handleNoteCreated);
@@ -159,6 +201,9 @@ function App() {
       isActive = false;
       socketService.off('connect', handleConnect);
       socketService.off('disconnect', handleDisconnect);
+      socketService.off('workspace_users', handleWorkspaceUsers);
+      socketService.off('user_joined', handleUserJoined);
+      socketService.off('user_left', handleUserLeft);
       socketService.off('note_selected', handleNoteSelected);
       socketService.off('note_deselected', handleNoteDeselected);
       socketService.off('note_created', handleNoteCreated);
@@ -202,6 +247,63 @@ function App() {
       } catch (error) {
         console.error('포스트잇 생성 실패:', error);
       }
+    }
+  };
+
+  const handleNoteSelect = (id: string) => {
+    if (!currentUserId || !currentUserName) {
+      return;
+    }
+
+    let shouldNotify = false;
+    setNotes(prev => prev.map(note => {
+      if (note.id !== id) {
+        return note;
+      }
+      if (note.selectedBy && note.selectedBy !== currentUserId) {
+        return note;
+      }
+      if (note.selectedBy === currentUserId) {
+        return note;
+      }
+      shouldNotify = true;
+      return {
+        ...note,
+        selectedBy: currentUserId,
+        selectedByName: currentUserName,
+        selectedByColor: DEFAULT_USER_COLOR
+      };
+    }));
+
+    if (shouldNotify) {
+      socketService.selectNote(id);
+    }
+  };
+
+  const handleNoteDeselect = (id: string) => {
+    if (!currentUserId) {
+      return;
+    }
+
+    let shouldNotify = false;
+    setNotes(prev => prev.map(note => {
+      if (note.id !== id) {
+        return note;
+      }
+      if (note.selectedBy !== currentUserId) {
+        return note;
+      }
+      shouldNotify = true;
+      return {
+        ...note,
+        selectedBy: undefined,
+        selectedByName: undefined,
+        selectedByColor: undefined
+      };
+    }));
+
+    if (shouldNotify) {
+      socketService.deselectNote(id);
     }
   };
 
@@ -408,10 +510,52 @@ function App() {
         <span className="sr-only">{showHelp ? '도움말 닫기' : '도움말 보기'}</span>
       </button>
 
-      <div
-        className={`connection-indicator ${isConnected ? 'is-online' : 'is-offline'}`}
-      >
-        {isConnected ? '🟢 실시간 연결됨' : '🔴 연결 끊어짐'}
+      <div className="connection-indicator-wrapper">
+        <button
+          type="button"
+          className={`connection-indicator ${isConnected ? 'is-online' : 'is-offline'}${showConnectionsPanel ? ' is-open' : ''}`}
+          onClick={() => {
+            if (!isConnected) {
+              return;
+            }
+            setShowConnectionsPanel((prev) => !prev);
+          }}
+          aria-expanded={isConnected ? showConnectionsPanel : false}
+          aria-haspopup="true"
+          disabled={!isConnected}
+        >
+          {isConnected ? '🟢 실시간 연결됨' : '🔴 연결 끊어짐'}
+        </button>
+        {isConnected && showConnectionsPanel && (
+          <div className="connection-indicator__panel" role="region" aria-label="실시간 연결된 사용자">
+            {connectedUsers.length === 0 ? (
+              <p className="connection-indicator__empty">현재 접속한 사용자가 없습니다.</p>
+            ) : (
+              <ul className="connection-indicator__list">
+                {connectedUsers
+                  .slice()
+                  .sort((a, b) => {
+                    const nameA = a.name ?? '';
+                    const nameB = b.name ?? '';
+                    return nameA.localeCompare(nameB, 'ko');
+                  })
+                  .map((user) => (
+                    <li key={user.id} className="connection-indicator__item">
+                      <span
+                        className="connection-indicator__dot"
+                        style={{ backgroundColor: user.color ?? DEFAULT_USER_COLOR }}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {user.name ?? '이름 없음'}
+                        {user.id === currentUserId ? ' (나)' : ''}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </div>
+        )}
       </div>
 
       <button
@@ -509,6 +653,8 @@ function App() {
           onSendToBack={sendToBack}
           onBringForward={bringForward}
           onSendBackward={sendBackward}
+          onSelect={handleNoteSelect}
+          onDeselect={handleNoteDeselect}
         />
       ))}
 

@@ -71,7 +71,7 @@ app.get('/health', (req, res) => {
 
 // 웹소켓 연결 관리
 const activeConnections = new Map(); // userId -> socketId 매핑
-const connectedUsers = new Set(); // 연결된 사용자 ID 집합
+const connectedUsers = new Map(); // userId -> { id, name, color }
 
 io.on('connection', (socket) => {
   console.log('새 사용자 연결:', socket.id);
@@ -94,14 +94,20 @@ io.on('connection', (socket) => {
       socket.userName = userName;
       socket.userColor = userColor;
 
-      connectedUsers.add(userId);
+      connectedUsers.set(userId, {
+        id: userId,
+        name: userName,
+        color: userColor
+      });
+
+      // 현재 사용자에게 전체 참여자 목록 전달
+      socket.emit('workspace_users', Array.from(connectedUsers.values()));
 
       // 다른 사용자들에게 새 사용자 알림
       socket.broadcast.emit('user_joined', {
-        userId,
-        userName,
-        userColor,
-        timestamp: Date.now()
+        id: userId,
+        name: userName,
+        color: userColor
       });
 
       console.log(`사용자 ${userName} (${userId}) 연결`);
@@ -245,8 +251,16 @@ io.on('connection', (socket) => {
   socket.on('disconnect', async () => {
     try {
       const { userId } = socket;
-      
+
       if (userId) {
+        const activeSocketId = activeConnections.get(userId);
+        if (activeSocketId && activeSocketId !== socket.id) {
+          // 새 세션으로 대체된 이전 소켓 정리 무시
+          return;
+        }
+
+        const userInfo = connectedUsers.get(userId);
+
         // 활성 연결에서 제거
         activeConnections.delete(userId);
         connectedUsers.delete(userId);
@@ -265,11 +279,13 @@ io.on('connection', (socket) => {
 
         // 다른 사용자들에게 사용자 퇴장 알림
         socket.broadcast.emit('user_left', {
-          userId,
-          timestamp: Date.now()
+          id: userId,
+          name: userInfo?.name,
+          color: userInfo?.color
         });
 
-        console.log(`사용자 ${userId} 연결 해제`);
+        const displayName = userInfo?.name ? `${userInfo.name} (${userId})` : userId;
+        console.log(`사용자 ${displayName} 연결 해제`);
       }
     } catch (error) {
       console.error('연결 해제 처리 오류:', error);

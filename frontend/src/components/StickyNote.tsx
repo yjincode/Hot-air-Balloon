@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { socketService } from '../services/socket/socketService';
 
 const STICKY_IMAGES = {
   '#FFFE99': '/images/sticky-note-yellow.png',
@@ -30,6 +29,8 @@ interface StickyNoteProps {
   onSendToBack: (id: string) => void;
   onBringForward: (id: string) => void;
   onSendBackward: (id: string) => void;
+  onSelect: (id: string) => void;
+  onDeselect: (id: string) => void;
 }
 
 export const StickyNote: React.FC<StickyNoteProps> = ({
@@ -54,7 +55,9 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
   onBringToFront,
   onSendToBack,
   onBringForward,
-  onSendBackward
+  onSendBackward,
+  onSelect,
+  onDeselect
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
@@ -89,7 +92,7 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
     
     // 포스트잇 선택
     if (!isSelectedByMe) {
-      socketService.selectNote(id);
+      onSelect(id);
     }
     
     // 텍스트 영역, 삭제 버튼, 리사이즈 핸들이 아닌 경우에만 드래그
@@ -140,7 +143,7 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
     if (!target.closest('.delete-btn') && !target.closest('.resize-handle')) {
       // 편집 모드 진입 시 선택
       if (!isSelectedByMe) {
-        socketService.selectNote(id);
+        onSelect(id);
       }
       
       setIsEditing(true);
@@ -160,7 +163,7 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
     setIsEditing(false);
     // 편집 완료 시 선택 해제
     if (isSelectedByMe) {
-      socketService.deselectNote(id);
+      onDeselect(id);
     }
   };
 
@@ -198,7 +201,7 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
         // 선택 해제
         setTimeout(() => {
           if (isSelectedByMe) {
-            socketService.deselectNote(id);
+            onDeselect(id);
           }
         }, 100);
       }
@@ -210,7 +213,7 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
         // 선택 해제
         setTimeout(() => {
           if (isSelectedByMe) {
-            socketService.deselectNote(id);
+            onDeselect(id);
           }
         }, 100);
       }
@@ -250,6 +253,7 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
     onMoveComplete,
     onResize,
     onResizeComplete,
+    onDeselect,
     resizeStart,
     showContextMenu,
     width,
@@ -257,6 +261,31 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
     x,
     y
   ]);
+
+  useEffect(() => {
+    if (!isSelectedByMe) {
+      return;
+    }
+
+    const handleGlobalMouseDown = (event: MouseEvent) => {
+      if (isDragging || isResizing || isEditing) {
+        return;
+      }
+      const node = noteRef.current;
+      if (!node) {
+        return;
+      }
+      if (node.contains(event.target as Node)) {
+        return;
+      }
+      onDeselect(id);
+    };
+
+    document.addEventListener('mousedown', handleGlobalMouseDown);
+    return () => {
+      document.removeEventListener('mousedown', handleGlobalMouseDown);
+    };
+  }, [id, isSelectedByMe, isDragging, isResizing, isEditing, onDeselect]);
 
   const backgroundImage = STICKY_IMAGES[color as keyof typeof STICKY_IMAGES];
 
@@ -306,7 +335,7 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
             boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
           }}
         >
-          {selectedByName}이 편집 중
+          {selectedByName}님이 편집 중
         </div>
       )}
 
@@ -457,7 +486,7 @@ export const StickyNote: React.FC<StickyNoteProps> = ({
             onClick={() => {
               // 편집 모드 진입 시 선택
               if (!isSelectedByMe) {
-                socketService.selectNote(id);
+                onSelect(id);
               }
               
               setIsEditing(true);
